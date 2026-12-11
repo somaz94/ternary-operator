@@ -174,6 +174,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Stage the action from this commit
+        # ./ runs the image pinned in action.yml, not this commit's code.
+        run: |
+          set -euo pipefail
+          mkdir .action
+          git archive HEAD | tar -x -C .action
+          sed -i -E "s|^(\s*image:\s*)docker://.*|\1'Dockerfile'|" .action/action.yml
+          grep -qE "^\s*image: 'Dockerfile'$" .action/action.yml
+          echo '/.action/' >> .git/info/exclude
+
       - name: Set Variables from Outputs
         run: |
           # shellcheck disable=SC2086
@@ -187,7 +197,7 @@ jobs:
 
       - name: Test Local Action
         id: ternary
-        uses: ./
+        uses: ./.action
         with:
           conditions: >-
             SERVICE IN game,batch,api,
@@ -210,7 +220,7 @@ jobs:
 
       - name: Test Comparison Operators
         id: ternary_comparison
-        uses: ./
+        uses: ./.action
         with:
           conditions: >-
             SERVICE == game,
@@ -224,7 +234,7 @@ jobs:
 
       - name: Test Logical Operators
         id: ternary_logical
-        uses: ./
+        uses: ./.action
         with:
           conditions: >-
             SERVICE == game && ENVIRONMENT == qa,
@@ -238,7 +248,7 @@ jobs:
 
       - name: Test IN Operator
         id: ternary_in
-        uses: ./
+        uses: ./.action
         with:
           conditions: >-
             SERVICE IN game,batch,api,
@@ -252,7 +262,7 @@ jobs:
 
       - name: Test Mixed Operators
         id: ternary_mixed
-        uses: ./
+        uses: ./.action
         with:
           conditions: >-
             SERVICE IN game,batch && ENVIRONMENT == qa,
@@ -266,7 +276,7 @@ jobs:
 
       - name: Test CONTAINS Operator
         id: ternary_contains
-        uses: ./
+        uses: ./.action
         with:
           conditions: >-
             BRANCH CONTAINS qa,
@@ -280,7 +290,7 @@ jobs:
 
       - name: Test NOT Operator
         id: ternary_not
-        uses: ./
+        uses: ./.action
         with:
           conditions: >-
             NOT (SERVICE == batch),
@@ -294,7 +304,7 @@ jobs:
 
       - name: Test EMPTY Operator
         id: ternary_empty
-        uses: ./
+        uses: ./.action
         with:
           conditions: >-
             UNDEFINED_VAR EMPTY,
@@ -308,7 +318,7 @@ jobs:
 
       - name: Test NOT_EMPTY Operator
         id: ternary_not_empty
-        uses: ./
+        uses: ./.action
         with:
           conditions: >-
             SERVICE NOT_EMPTY,
@@ -322,7 +332,7 @@ jobs:
 
       - name: Test Combined New Operators
         id: ternary_combined
-        uses: ./
+        uses: ./.action
         with:
           conditions: >-
             BRANCH CONTAINS qa && SERVICE NOT_EMPTY,
@@ -337,7 +347,7 @@ jobs:
       - name: Test Error Case (Exceeding Maximum Conditions)
         id: ternary_error
         continue-on-error: true
-        uses: ./
+        uses: ./.action
         with:
           conditions: >-
             SERVICE == game,
@@ -419,6 +429,27 @@ jobs:
             echo "Error test failed: Action should have failed when exceeding maximum conditions"
             exit 1
           fi
+
+      - name: Assert no output is empty
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          set -euo pipefail
+          check() {
+            for i in $(seq 1 "$2"); do
+              v=$(jq -r --arg id "$1" --arg k "output_$i" '.[$id].outputs[$k] // ""' <<<"$STEPS")
+              if [ -z "$v" ]; then
+                echo "FAIL: $1 output_$i is empty"
+                exit 1
+              fi
+            done
+          }
+          check ternary 10
+          for id in ternary_comparison ternary_logical ternary_in ternary_mixed ternary_contains \
+                    ternary_not ternary_empty ternary_not_empty ternary_combined; do
+            check "$id" 3
+          done
+          echo "PASS: every output is set"
 
       - name: Print Output
         run: |
